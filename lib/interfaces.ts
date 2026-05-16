@@ -14,6 +14,9 @@ export interface ITerminalOptions {
   fontSize?: number; // Default: 15
   fontFamily?: string; // Default: 'monospace'
   allowTransparency?: boolean;
+  normalizeTrueBlackBackground?: boolean; // Preserve explicit true-black SGR backgrounds on non-black themes.
+  cursorLineBackground?: string; // Optional full-row background for the cursor row.
+  promptLineBackground?: string; // Optional full-row background for prompt rows using that color.
 
   // Phase 1 additions
   convertEol?: boolean; // Convert \n to \r\n (default: false)

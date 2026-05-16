@@ -48,6 +48,8 @@ export interface RendererOptions {
   cursorBlink?: boolean; // Default: false
   theme?: ITheme;
   devicePixelRatio?: number; // Default: window.devicePixelRatio
+  cursorLineBackground?: string;
+  promptLineBackground?: string;
 }
 
 export interface FontMetrics {
@@ -99,6 +101,8 @@ export class CanvasRenderer {
   private cursorStyle: 'block' | 'underline' | 'bar';
   private cursorBlink: boolean;
   private theme: Required<ITheme>;
+  private cursorLineBackground?: string;
+  private promptLineBackground?: string;
   private devicePixelRatio: number;
   private metrics: FontMetrics;
   private palette: string[];
@@ -107,6 +111,7 @@ export class CanvasRenderer {
   private cursorVisible: boolean = true;
   private cursorBlinkInterval?: number;
   private lastCursorPosition: { x: number; y: number } = { x: 0, y: 0 };
+  private currentCursorRow: number | null = null;
 
   // Viewport tracking (for scrolling)
   private lastViewportY: number = 0;
@@ -152,6 +157,8 @@ export class CanvasRenderer {
     this.cursorStyle = options.cursorStyle ?? 'block';
     this.cursorBlink = options.cursorBlink ?? false;
     this.theme = { ...DEFAULT_THEME, ...options.theme };
+    this.cursorLineBackground = options.cursorLineBackground;
+    this.promptLineBackground = options.promptLineBackground;
     this.devicePixelRatio = options.devicePixelRatio ?? window.devicePixelRatio ?? 1;
 
     // Build color palette (16 ANSI colors)
@@ -279,6 +286,7 @@ export class CanvasRenderer {
     const cursor = buffer.getCursor();
     const dims = buffer.getDimensions();
     const scrollbackLength = scrollbackProvider ? scrollbackProvider.getScrollbackLength() : 0;
+    this.currentCursorRow = viewportY === 0 ? cursor.y : null;
 
     // Check if buffer needs full redraw (e.g., screen change between normal/alternate)
     if (buffer.needsFullRedraw?.()) {
@@ -525,6 +533,11 @@ export class CanvasRenderer {
     this.ctx.clearRect(0, lineY, lineWidth, this.metrics.height);
     this.ctx.fillStyle = this.theme.background;
     this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
+    const lineBackground = this.fullRowBackgroundForLine(line, y);
+    if (lineBackground) {
+      this.ctx.fillStyle = lineBackground;
+      this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
+    }
 
     // PASS 1: Draw all cell backgrounds first
     // This ensures all backgrounds are painted before any text, allowing text
@@ -596,6 +609,13 @@ export class CanvasRenderer {
 
     // Skip rendering if invisible
     if (cell.flags & CellFlags.INVISIBLE) {
+      return;
+    }
+
+    if (this.renderBlockElementCell(cell, x, y, colorOverride)) {
+      return;
+    }
+    if (this.renderBoxDrawingCell(cell, x, y, colorOverride)) {
       return;
     }
 
@@ -810,6 +830,136 @@ export class CanvasRenderer {
     ];
   }
 
+  private fullRowBackgroundForLine(line: GhosttyCell[], y: number): string | null {
+    if (this.cursorLineBackground && this.currentCursorRow === y) {
+      return this.cursorLineBackground;
+    }
+    if (!this.promptLineBackground) {
+      return null;
+    }
+    return promptLineBackground(line, this.promptLineBackground);
+  }
+
+  private renderBlockElementCell(
+    cell: GhosttyCell,
+    x: number,
+    y: number,
+    colorOverride?: string
+  ): boolean {
+    if (cell.grapheme_len > 0) return false;
+    const rects = blockElementRects(cell.codepoint);
+    if (!rects) return false;
+    if (cell.flags & CellFlags.INVISIBLE) return true;
+
+    const cellX = Math.round(x * this.metrics.width);
+    const cellY = Math.round(y * this.metrics.height);
+    const cellWidth = Math.max(1, Math.round(this.metrics.width * Math.max(cell.width || 1, 1)));
+    const cellHeight = Math.max(1, Math.round(this.metrics.height));
+
+    this.ctx.save();
+    this.ctx.fillStyle = colorOverride ?? this.cellForeground(cell, x, y);
+    if (cell.flags & CellFlags.FAINT) this.ctx.globalAlpha *= 0.5;
+    for (const rect of rects) {
+      const left = cellX + Math.round(cellWidth * rect[0]);
+      const top = cellY + Math.round(cellHeight * rect[1]);
+      const right = cellX + Math.round(cellWidth * rect[2]);
+      const bottom = cellY + Math.round(cellHeight * rect[3]);
+      this.ctx.fillRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top));
+    }
+    this.drawCellDecorations(cell, cellX, cellY, cellWidth, cellHeight);
+    this.ctx.restore();
+    return true;
+  }
+
+  private renderBoxDrawingCell(
+    cell: GhosttyCell,
+    x: number,
+    y: number,
+    colorOverride?: string
+  ): boolean {
+    if (cell.grapheme_len > 0) return false;
+    const segments = boxDrawingSegments(cell.codepoint);
+    const arc = boxDrawingArc(cell.codepoint);
+    if (!segments && !arc) return false;
+    if (cell.flags & CellFlags.INVISIBLE) return true;
+
+    const cellX = Math.round(x * this.metrics.width);
+    const cellY = Math.round(y * this.metrics.height);
+    const cellWidth = Math.max(1, Math.round(this.metrics.width * Math.max(cell.width || 1, 1)));
+    const cellHeight = Math.max(1, Math.round(this.metrics.height));
+
+    this.ctx.save();
+    this.ctx.strokeStyle = colorOverride ?? this.cellForeground(cell, x, y);
+    this.ctx.lineWidth = boxDrawingLineWidth(cell.codepoint);
+    this.ctx.lineCap = 'butt';
+    this.ctx.lineJoin = 'miter';
+    if (cell.flags & CellFlags.FAINT) this.ctx.globalAlpha *= 0.5;
+    if (segments) {
+      for (const segment of segments) {
+        this.ctx.beginPath();
+        this.ctx.moveTo(boxX(cellX, cellWidth, segment[0]), boxY(cellY, cellHeight, segment[1]));
+        this.ctx.lineTo(boxX(cellX, cellWidth, segment[2]), boxY(cellY, cellHeight, segment[3]));
+        this.ctx.stroke();
+      }
+    }
+    if (arc) {
+      this.ctx.lineCap = 'round';
+      this.ctx.beginPath();
+      this.ctx.moveTo(boxX(cellX, cellWidth, arc[0]), boxY(cellY, cellHeight, arc[1]));
+      this.ctx.quadraticCurveTo(
+        boxX(cellX, cellWidth, arc[2]),
+        boxY(cellY, cellHeight, arc[3]),
+        boxX(cellX, cellWidth, arc[4]),
+        boxY(cellY, cellHeight, arc[5])
+      );
+      this.ctx.stroke();
+    }
+    this.drawCellDecorations(cell, cellX, cellY, cellWidth, cellHeight);
+    this.ctx.restore();
+    return true;
+  }
+
+  private cellForeground(cell: GhosttyCell, x: number, y: number): string {
+    if (this.isInSelection(x, y)) {
+      return this.theme.selectionForeground;
+    }
+    let fg_r = cell.fg_r,
+      fg_g = cell.fg_g,
+      fg_b = cell.fg_b;
+    if (cell.flags & CellFlags.INVERSE) {
+      fg_r = cell.bg_r;
+      fg_g = cell.bg_g;
+      fg_b = cell.bg_b;
+    }
+    return this.rgbToCSS(fg_r, fg_g, fg_b);
+  }
+
+  private drawCellDecorations(
+    cell: GhosttyCell,
+    cellX: number,
+    cellY: number,
+    cellWidth: number,
+    cellHeight: number
+  ): void {
+    if (!(cell.flags & (CellFlags.UNDERLINE | CellFlags.STRIKETHROUGH))) return;
+    this.ctx.strokeStyle = this.ctx.fillStyle;
+    this.ctx.lineWidth = 1;
+    if (cell.flags & CellFlags.UNDERLINE) {
+      const underlineY = cellY + this.metrics.baseline + 2;
+      this.ctx.beginPath();
+      this.ctx.moveTo(cellX, underlineY);
+      this.ctx.lineTo(cellX + cellWidth, underlineY);
+      this.ctx.stroke();
+    }
+    if (cell.flags & CellFlags.STRIKETHROUGH) {
+      const strikeY = cellY + cellHeight / 2;
+      this.ctx.beginPath();
+      this.ctx.moveTo(cellX, strikeY);
+      this.ctx.lineTo(cellX + cellWidth, strikeY);
+      this.ctx.stroke();
+    }
+  }
+
   /**
    * Update font size
    */
@@ -998,4 +1148,198 @@ export class CanvasRenderer {
   public dispose(): void {
     this.stopCursorBlink();
   }
+}
+
+type BlockRect = readonly [left: number, top: number, right: number, bottom: number];
+type BoxSegment = readonly [fromX: number, fromY: number, toX: number, toY: number];
+type BoxArc = readonly [
+  fromX: number,
+  fromY: number,
+  controlX: number,
+  controlY: number,
+  toX: number,
+  toY: number,
+];
+
+function promptLineBackground(line: GhosttyCell[], background: string): string | null {
+  const firstCell = line[0];
+  if (!firstCell || firstCell.width === 0 || !isPromptGlyph(firstCell.codepoint)) {
+    return null;
+  }
+
+  const expected = hexToRGB(background);
+  for (const cell of line.slice(0, 24)) {
+    if (!cell || cell.width === 0 || isDefaultBackgroundCell(cell)) continue;
+    const displayed = displayedCellBackground(cell);
+    if (rgbDelta(displayed, expected) <= 18) {
+      return `rgb(${displayed.red}, ${displayed.green}, ${displayed.blue})`;
+    }
+  }
+  return null;
+}
+
+function isPromptGlyph(codepoint: number): boolean {
+  return codepoint === 0x203a || codepoint === 0x003e;
+}
+
+function isDefaultBackgroundCell(cell: GhosttyCell): boolean {
+  return !(cell.flags & CellFlags.INVERSE) && cell.bg_r === 0 && cell.bg_g === 0 && cell.bg_b === 0;
+}
+
+function displayedCellBackground(cell: GhosttyCell): { red: number; green: number; blue: number } {
+  if (cell.flags & CellFlags.INVERSE) {
+    return { red: cell.fg_r, green: cell.fg_g, blue: cell.fg_b };
+  }
+  return { red: cell.bg_r, green: cell.bg_g, blue: cell.bg_b };
+}
+
+function rgbDelta(
+  left: { red: number; green: number; blue: number },
+  right: { red: number; green: number; blue: number }
+): number {
+  return (
+    Math.abs(left.red - right.red) +
+    Math.abs(left.green - right.green) +
+    Math.abs(left.blue - right.blue)
+  );
+}
+
+function hexToRGB(hex: string): { red: number; green: number; blue: number } {
+  const value = hex.startsWith('#') ? hex.slice(1) : hex;
+  if (value.length !== 6) return { red: 0, green: 0, blue: 0 };
+  return {
+    red: Number.parseInt(value.slice(0, 2), 16),
+    green: Number.parseInt(value.slice(2, 4), 16),
+    blue: Number.parseInt(value.slice(4, 6), 16),
+  };
+}
+
+function blockElementRects(codepoint: number): readonly BlockRect[] | null {
+  if (codepoint === 0x2580) return [[0, 0, 1, 0.5]];
+  if (codepoint >= 0x2581 && codepoint <= 0x2587) {
+    const eighths = codepoint - 0x2580;
+    return [[0, (8 - eighths) / 8, 1, 1]];
+  }
+  if (codepoint === 0x2588) return [[0, 0, 1, 1]];
+  if (codepoint >= 0x2589 && codepoint <= 0x258f) {
+    const eighths = 8 - (codepoint - 0x2588);
+    return [[0, 0, eighths / 8, 1]];
+  }
+  if (codepoint === 0x2590) return [[0.5, 0, 1, 1]];
+  if (codepoint === 0x2594) return [[0, 0, 1, 0.125]];
+  if (codepoint === 0x2595) return [[0.875, 0, 1, 1]];
+
+  const upperLeft: BlockRect = [0, 0, 0.5, 0.5];
+  const upperRight: BlockRect = [0.5, 0, 1, 0.5];
+  const lowerLeft: BlockRect = [0, 0.5, 0.5, 1];
+  const lowerRight: BlockRect = [0.5, 0.5, 1, 1];
+  switch (codepoint) {
+    case 0x2596:
+      return [lowerLeft];
+    case 0x2597:
+      return [lowerRight];
+    case 0x2598:
+      return [upperLeft];
+    case 0x2599:
+      return [upperLeft, lowerLeft, lowerRight];
+    case 0x259a:
+      return [upperLeft, lowerRight];
+    case 0x259b:
+      return [upperLeft, upperRight, lowerLeft];
+    case 0x259c:
+      return [upperLeft, upperRight, lowerRight];
+    case 0x259d:
+      return [upperRight];
+    case 0x259e:
+      return [upperRight, lowerLeft];
+    case 0x259f:
+      return [upperRight, lowerLeft, lowerRight];
+    default:
+      return null;
+  }
+}
+
+function boxDrawingSegments(codepoint: number): readonly BoxSegment[] | null {
+  switch (codepoint) {
+    case 0x2500:
+    case 0x2501:
+      return [[0, 0.5, 1, 0.5]];
+    case 0x2502:
+    case 0x2503:
+      return [[0.5, 0, 0.5, 1]];
+    case 0x250c:
+      return [
+        [0.5, 0.5, 1, 0.5],
+        [0.5, 0.5, 0.5, 1],
+      ];
+    case 0x2510:
+      return [
+        [0, 0.5, 0.5, 0.5],
+        [0.5, 0.5, 0.5, 1],
+      ];
+    case 0x2514:
+      return [
+        [0.5, 0, 0.5, 0.5],
+        [0.5, 0.5, 1, 0.5],
+      ];
+    case 0x2518:
+      return [
+        [0.5, 0, 0.5, 0.5],
+        [0, 0.5, 0.5, 0.5],
+      ];
+    case 0x251c:
+      return [
+        [0.5, 0, 0.5, 1],
+        [0.5, 0.5, 1, 0.5],
+      ];
+    case 0x2524:
+      return [
+        [0.5, 0, 0.5, 1],
+        [0, 0.5, 0.5, 0.5],
+      ];
+    case 0x252c:
+      return [
+        [0, 0.5, 1, 0.5],
+        [0.5, 0.5, 0.5, 1],
+      ];
+    case 0x2534:
+      return [
+        [0, 0.5, 1, 0.5],
+        [0.5, 0, 0.5, 0.5],
+      ];
+    case 0x253c:
+      return [
+        [0, 0.5, 1, 0.5],
+        [0.5, 0, 0.5, 1],
+      ];
+    default:
+      return null;
+  }
+}
+
+function boxDrawingArc(codepoint: number): BoxArc | null {
+  switch (codepoint) {
+    case 0x256d:
+      return [1, 0.5, 0.5, 0.5, 0.5, 1];
+    case 0x256e:
+      return [0, 0.5, 0.5, 0.5, 0.5, 1];
+    case 0x256f:
+      return [0, 0.5, 0.5, 0.5, 0.5, 0];
+    case 0x2570:
+      return [1, 0.5, 0.5, 0.5, 0.5, 0];
+    default:
+      return null;
+  }
+}
+
+function boxDrawingLineWidth(codepoint: number): number {
+  return codepoint === 0x2501 || codepoint === 0x2503 ? 2 : 1;
+}
+
+function boxX(left: number, width: number, fraction: number): number {
+  return Math.round(left + width * fraction) + 0.5;
+}
+
+function boxY(top: number, height: number, fraction: number): number {
+  return Math.round(top + height * fraction) + 0.5;
 }

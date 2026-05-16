@@ -102,6 +102,7 @@ export class Terminal implements ITerminalCore {
   private isDisposed = false;
   private animationFrameId?: number;
   private writeQueue: Uint8Array[] = [];
+  private pendingSgrPrefix: string = '';
 
   // Addons
   private addons: ITerminalAddon[] = [];
@@ -148,6 +149,9 @@ export class Terminal implements ITerminalCore {
       fontSize: options.fontSize ?? 15,
       fontFamily: options.fontFamily ?? 'monospace',
       allowTransparency: options.allowTransparency ?? false,
+      normalizeTrueBlackBackground: options.normalizeTrueBlackBackground ?? true,
+      cursorLineBackground: options.cursorLineBackground,
+      promptLineBackground: options.promptLineBackground,
       convertEol: options.convertEol ?? false,
       disableStdin: options.disableStdin ?? false,
       smoothScrollDuration: options.smoothScrollDuration ?? 100, // Default: 100ms smooth scroll
@@ -423,6 +427,8 @@ export class Terminal implements ITerminalCore {
         cursorStyle: this.options.cursorStyle,
         cursorBlink: this.options.cursorBlink,
         theme: this.options.theme,
+        cursorLineBackground: this.options.cursorLineBackground,
+        promptLineBackground: this.options.promptLineBackground,
       });
 
       // Size canvas to terminal dimensions (use renderer.resize for proper DPI scaling)
@@ -544,6 +550,15 @@ export class Terminal implements ITerminalCore {
     // Handle convertEol option
     if (this.options.convertEol && typeof data === 'string') {
       data = data.replace(/\n/g, '\r\n');
+    }
+    if (this.options.normalizeTrueBlackBackground && typeof data === 'string') {
+      const normalized = normalizeTrueBlackBackground(this.pendingSgrPrefix, data);
+      this.pendingSgrPrefix = normalized.pending;
+      data = normalized.data;
+      if (!data) {
+        callback?.();
+        return;
+      }
     }
 
     this.writeInternal(data, callback);
@@ -1901,4 +1916,57 @@ export class Terminal implements ITerminalCore {
     this.assertOpen();
     return this.wasmTerm!.hasMouseTracking();
   }
+}
+
+const ESC = '\x1b';
+const SGR_PATTERN = new RegExp(`${ESC}\\[([0-9;:]*)m`, 'g');
+
+function normalizeTrueBlackBackground(
+  pending: string,
+  data: string
+): { data: string; pending: string } {
+  const merged = pending + data;
+  const pendingStart = pendingSgrStart(merged);
+  const stable = pendingStart === -1 ? merged : merged.slice(0, pendingStart);
+  return {
+    data: normalizeStableTrueBlackBackground(stable),
+    pending: pendingStart === -1 ? '' : merged.slice(pendingStart),
+  };
+}
+
+function normalizeStableTrueBlackBackground(data: string): string {
+  if (!data.includes('\x1b[') || !data.includes('48')) return data;
+  return data.replace(SGR_PATTERN, (sequence, parameters: string) => {
+    let next = sequence;
+    if (parameters.includes(';')) {
+      const parts = parameters.split(';');
+      for (let index = 0; index < parts.length - 4; index++) {
+        if (
+          parts[index] === '48' &&
+          parts[index + 1] === '2' &&
+          parts[index + 2] === '0' &&
+          parts[index + 3] === '0' &&
+          parts[index + 4] === '0'
+        ) {
+          parts[index + 2] = '1';
+          parts[index + 3] = '1';
+          parts[index + 4] = '1';
+        }
+      }
+      next = `${ESC}[${parts.join(';')}m`;
+    }
+    return next
+      .split('48:2::0:0:0')
+      .join('48:2::1:1:1')
+      .split('48:2:0:0:0')
+      .join('48:2:1:1:1');
+  });
+}
+
+function pendingSgrStart(data: string): number {
+  const index = data.lastIndexOf('\x1b[');
+  if (index === -1) return -1;
+  const tail = data.slice(index + 2);
+  if (/^[0-9;:]*$/.test(tail)) return index;
+  return -1;
 }

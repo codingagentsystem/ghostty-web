@@ -239,6 +239,23 @@ describe('Terminal', () => {
       term.dispose();
     });
 
+    test('write() preserves explicit true-black RGB backgrounds', async () => {
+      const term = await createIsolatedTerminal({
+        theme: { background: '#1e1e2e' },
+      });
+      term.open(container!);
+
+      term.write('\x1b[48;2;0;0;0m \x1b[0m');
+      term.wasmTerm?.update();
+      const [cell] = term.wasmTerm!.getViewport();
+
+      expect(cell.bg_r).toBe(1);
+      expect(cell.bg_g).toBe(1);
+      expect(cell.bg_b).toBe(1);
+
+      term.dispose();
+    });
+
     test('writeln() adds newline', async () => {
       const term = await createIsolatedTerminal();
       term.open(container!);
