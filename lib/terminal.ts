@@ -150,8 +150,6 @@ export class Terminal implements ITerminalCore {
       fontFamily: options.fontFamily ?? 'monospace',
       allowTransparency: options.allowTransparency ?? false,
       normalizeTrueBlackBackground: options.normalizeTrueBlackBackground ?? true,
-      cursorLineBackground: options.cursorLineBackground,
-      promptLineBackground: options.promptLineBackground,
       convertEol: options.convertEol ?? false,
       disableStdin: options.disableStdin ?? false,
       smoothScrollDuration: options.smoothScrollDuration ?? 100, // Default: 100ms smooth scroll
@@ -427,8 +425,6 @@ export class Terminal implements ITerminalCore {
         cursorStyle: this.options.cursorStyle,
         cursorBlink: this.options.cursorBlink,
         theme: this.options.theme,
-        cursorLineBackground: this.options.cursorLineBackground,
-        promptLineBackground: this.options.promptLineBackground,
       });
 
       // Size canvas to terminal dimensions (use renderer.resize for proper DPI scaling)

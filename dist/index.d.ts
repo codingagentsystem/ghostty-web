@@ -6,15 +6,12 @@ export declare class CanvasRenderer {
     private cursorStyle;
     private cursorBlink;
     private theme;
-    private cursorLineBackground?;
-    private promptLineBackground?;
     private devicePixelRatio;
     private metrics;
     private palette;
     private cursorVisible;
     private cursorBlinkInterval?;
     private lastCursorPosition;
-    private currentCursorRow;
     private lastViewportY;
     private currentBuffer;
     private selectionManager?;
@@ -71,7 +68,6 @@ export declare class CanvasRenderer {
      * Update theme colors
      */
     setTheme(theme: ITheme): void;
-    private fullRowBackgroundForLine;
     private renderBlockElementCell;
     private renderBoxDrawingCell;
     private cellForeground;
@@ -1021,8 +1017,6 @@ export declare interface ITerminalOptions {
     fontFamily?: string;
     allowTransparency?: boolean;
     normalizeTrueBlackBackground?: boolean;
-    cursorLineBackground?: string;
-    promptLineBackground?: string;
     convertEol?: boolean;
     disableStdin?: boolean;
     smoothScrollDuration?: number;
@@ -1425,8 +1419,6 @@ export declare interface RendererOptions {
     cursorBlink?: boolean;
     theme?: ITheme;
     devicePixelRatio?: number;
-    cursorLineBackground?: string;
-    promptLineBackground?: string;
 }
 
 /**

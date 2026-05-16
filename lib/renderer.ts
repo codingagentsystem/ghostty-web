@@ -48,8 +48,6 @@ export interface RendererOptions {
   cursorBlink?: boolean; // Default: false
   theme?: ITheme;
   devicePixelRatio?: number; // Default: window.devicePixelRatio
-  cursorLineBackground?: string;
-  promptLineBackground?: string;
 }
 
 export interface FontMetrics {
@@ -101,8 +99,6 @@ export class CanvasRenderer {
   private cursorStyle: 'block' | 'underline' | 'bar';
   private cursorBlink: boolean;
   private theme: Required<ITheme>;
-  private cursorLineBackground?: string;
-  private promptLineBackground?: string;
   private devicePixelRatio: number;
   private metrics: FontMetrics;
   private palette: string[];
@@ -111,7 +107,6 @@ export class CanvasRenderer {
   private cursorVisible: boolean = true;
   private cursorBlinkInterval?: number;
   private lastCursorPosition: { x: number; y: number } = { x: 0, y: 0 };
-  private currentCursorRow: number | null = null;
 
   // Viewport tracking (for scrolling)
   private lastViewportY: number = 0;
@@ -157,8 +152,6 @@ export class CanvasRenderer {
     this.cursorStyle = options.cursorStyle ?? 'block';
     this.cursorBlink = options.cursorBlink ?? false;
     this.theme = { ...DEFAULT_THEME, ...options.theme };
-    this.cursorLineBackground = options.cursorLineBackground;
-    this.promptLineBackground = options.promptLineBackground;
     this.devicePixelRatio = options.devicePixelRatio ?? window.devicePixelRatio ?? 1;
 
     // Build color palette (16 ANSI colors)
@@ -286,7 +279,6 @@ export class CanvasRenderer {
     const cursor = buffer.getCursor();
     const dims = buffer.getDimensions();
     const scrollbackLength = scrollbackProvider ? scrollbackProvider.getScrollbackLength() : 0;
-    this.currentCursorRow = viewportY === 0 ? cursor.y : null;
 
     // Check if buffer needs full redraw (e.g., screen change between normal/alternate)
     if (buffer.needsFullRedraw?.()) {
@@ -533,11 +525,6 @@ export class CanvasRenderer {
     this.ctx.clearRect(0, lineY, lineWidth, this.metrics.height);
     this.ctx.fillStyle = this.theme.background;
     this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
-    const lineBackground = this.fullRowBackgroundForLine(line, y);
-    if (lineBackground) {
-      this.ctx.fillStyle = lineBackground;
-      this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
-    }
 
     // PASS 1: Draw all cell backgrounds first
     // This ensures all backgrounds are painted before any text, allowing text
@@ -828,16 +815,6 @@ export class CanvasRenderer {
       this.theme.brightCyan,
       this.theme.brightWhite,
     ];
-  }
-
-  private fullRowBackgroundForLine(line: GhosttyCell[], y: number): string | null {
-    if (this.cursorLineBackground && this.currentCursorRow === y) {
-      return this.cursorLineBackground;
-    }
-    if (!this.promptLineBackground) {
-      return null;
-    }
-    return promptLineBackground(line, this.promptLineBackground);
   }
 
   private renderBlockElementCell(
@@ -1160,59 +1137,6 @@ type BoxArc = readonly [
   toX: number,
   toY: number,
 ];
-
-function promptLineBackground(line: GhosttyCell[], background: string): string | null {
-  const firstCell = line[0];
-  if (!firstCell || firstCell.width === 0 || !isPromptGlyph(firstCell.codepoint)) {
-    return null;
-  }
-
-  const expected = hexToRGB(background);
-  for (const cell of line.slice(0, 24)) {
-    if (!cell || cell.width === 0 || isDefaultBackgroundCell(cell)) continue;
-    const displayed = displayedCellBackground(cell);
-    if (rgbDelta(displayed, expected) <= 18) {
-      return `rgb(${displayed.red}, ${displayed.green}, ${displayed.blue})`;
-    }
-  }
-  return null;
-}
-
-function isPromptGlyph(codepoint: number): boolean {
-  return codepoint === 0x203a || codepoint === 0x003e;
-}
-
-function isDefaultBackgroundCell(cell: GhosttyCell): boolean {
-  return !(cell.flags & CellFlags.INVERSE) && cell.bg_r === 0 && cell.bg_g === 0 && cell.bg_b === 0;
-}
-
-function displayedCellBackground(cell: GhosttyCell): { red: number; green: number; blue: number } {
-  if (cell.flags & CellFlags.INVERSE) {
-    return { red: cell.fg_r, green: cell.fg_g, blue: cell.fg_b };
-  }
-  return { red: cell.bg_r, green: cell.bg_g, blue: cell.bg_b };
-}
-
-function rgbDelta(
-  left: { red: number; green: number; blue: number },
-  right: { red: number; green: number; blue: number }
-): number {
-  return (
-    Math.abs(left.red - right.red) +
-    Math.abs(left.green - right.green) +
-    Math.abs(left.blue - right.blue)
-  );
-}
-
-function hexToRGB(hex: string): { red: number; green: number; blue: number } {
-  const value = hex.startsWith('#') ? hex.slice(1) : hex;
-  if (value.length !== 6) return { red: 0, green: 0, blue: 0 };
-  return {
-    red: Number.parseInt(value.slice(0, 2), 16),
-    green: Number.parseInt(value.slice(2, 4), 16),
-    blue: Number.parseInt(value.slice(4, 6), 16),
-  };
-}
 
 function blockElementRects(codepoint: number): readonly BlockRect[] | null {
   if (codepoint === 0x2580) return [[0, 0, 1, 0.5]];
