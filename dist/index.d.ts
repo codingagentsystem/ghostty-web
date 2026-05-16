@@ -1020,6 +1020,7 @@ export declare interface ITerminalOptions {
     convertEol?: boolean;
     disableStdin?: boolean;
     smoothScrollDuration?: number;
+    emitTerminalResponses?: boolean;
     ghostty?: Ghostty;
 }
 
